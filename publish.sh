@@ -57,7 +57,7 @@ IMPORT_FILES=(
   "src/termainer/ui/splash.py"
 )
 for f in "${IMPORT_FILES[@]}"; do
-  if ! grep -q "from .version import" "${f}"; then
+  if ! grep -q "from \.\+version import" "${f}"; then
     echo "ERROR: ${f} no importa de version.py"
     exit 1
   fi
