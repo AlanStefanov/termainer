@@ -608,14 +608,16 @@ class EnvironmentScreen(Screen):
         provider_name = action_name.replace("open_provider_", "")
 
         matches = self._servers_for_provider(provider_name)
+        servers = get_all_ssh_servers()
+
+        if servers:
+            self.app.push_screen(
+                ServerSelectionModal(provider_name, servers),
+                lambda aliases: self._on_server_selected(aliases, provider_name, matches)
+            )
+            return
+
         if not matches:
-            servers = get_all_ssh_servers()
-            if servers:
-                self.app.push_screen(
-                    ServerSelectionModal(provider_name, servers),
-                    lambda aliases: self._on_server_selected(aliases, provider_name)
-                )
-                return
             if self._provider_cli_available(provider_name):
                 if provider_name in {"kubernetes", "openshift"}:
                     if self._has_remote_servers:
@@ -649,16 +651,34 @@ class EnvironmentScreen(Screen):
             )
         )
 
-    def _on_server_selected(self, aliases: Optional[List[str]], provider_name: str) -> None:
+    def _on_server_selected(
+        self,
+        aliases: Optional[List[str]],
+        provider_name: str,
+        existing_matches: Optional[List[ServerConnection]] = None,
+    ) -> None:
         if not aliases:
+            if existing_matches:
+                self.app.switch_screen(
+                    Dashboard(
+                        ServerManager(existing_matches),
+                        server_label=None,
+                        root_server_manager=self._server_manager,
+                    )
+                )
             return
         self.app.push_screen(ConnectingModal(provider_name))
-        self.run_worker(self._probe_servers(aliases, provider_name))
+        self.run_worker(self._probe_servers(aliases, provider_name, existing_matches or []))
 
-    async def _probe_servers(self, aliases: List[str], provider_name: str) -> None:
+    async def _probe_servers(
+        self,
+        aliases: List[str],
+        provider_name: str,
+        existing_matches: Optional[List[ServerConnection]] = None,
+    ) -> None:
         health_check = HEALTH_CHECKS.get(provider_name, [provider_name])
         servers = get_all_ssh_servers()
-        successful: List[ServerConnection] = []
+        successful: List[ServerConnection] = list(existing_matches or [])
 
         async def probe_one(alias: str) -> Optional[ServerConnection]:
             srv = servers.get(alias)
@@ -691,7 +711,7 @@ class EnvironmentScreen(Screen):
 
         save_provider_servers_cache(provider_name, [c.label for c in successful])
 
-        if not successful:
+        if len(successful) == len(existing_matches or []):
             self.notify(
                 _("environment.notify.ssh_probe_not_found", provider=provider_name.capitalize()),
                 severity="warning",
